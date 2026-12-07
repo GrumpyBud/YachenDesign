@@ -2,6 +2,7 @@ package first.robot.auto;
 
 import static org.wpilib.units.Units.Seconds;
 
+import first.robot.auto.AutoContext.Leg;
 import first.robot.subsystems.Choreographer;
 import first.robot.subsystems.Choreographer.Position;
 import first.robot.subsystems.Choreographer.Source;
@@ -21,6 +22,8 @@ final class ScoringAuto {
   private ScoringAuto() {}
 
   private static final double POSITION_TIMEOUT_SECONDS = 5;
+  // The longest grid-to-piece leg took 5.54 s in simulation across the chooser's plans.
+  private static final double GRID_TO_PIECE_TIMEOUT_SECONDS = 6.0;
   private static final double EJECT_SECONDS = 0.3;
   private static final double PICKUP_CONFIRM_SECONDS = 0.25;
 
@@ -44,8 +47,17 @@ final class ScoringAuto {
     double start = Timer.getTimestamp();
     Logger.recordOutput("Auto/Plan", plan.toString());
 
+    var toPiece =
+        new Leg(
+            CyclePaths.gridToPiece(plan.startNode(), plan.piece()),
+            new WaypointGoal(0, Position.SCORE),
+            WaypointGoal.end(Position.INTAKE));
+    var onto = new Leg(CyclePaths.ontoPiece(plan.piece()), WaypointGoal.end(Position.INTAKE));
+    var returnLegs = buildReturnLegs(plan.piece(), plan.scoreNode());
+    auto.previewRemaining(toPiece, onto, returnLegs.toLane(), returnLegs.toNode());
+
     // Set odometry to the start before scoring, so the preload is scored at the real pose.
-    if (!auto.startAt(CyclePaths.gridToPiece(plan.startNode(), plan.piece()))) return;
+    if (!auto.startAt(toPiece.path())) return;
     if (!score(auto, robot, "preload")) return;
 
     Integer heldFrom = null; // The staged piece now in the claw
@@ -56,16 +68,18 @@ final class ScoringAuto {
         break;
       }
       Logger.recordOutput("Auto/PickupStatus", "Trying piece " + piece);
+      if (lastTried != null) {
+        toPiece =
+            new Leg(CyclePaths.pieceToPiece(lastTried, piece), WaypointGoal.end(Position.INTAKE));
+        onto = new Leg(CyclePaths.ontoFallbackPiece(piece), WaypointGoal.end(Position.INTAKE));
+        returnLegs = buildReturnLegs(piece, plan.scoreNode());
+        auto.previewRemaining(toPiece, onto, returnLegs.toLane(), returnLegs.toNode());
+      }
       if (!retract(auto, robot)) return;
-      var toPiece =
-          lastTried == null
-              ? CyclePaths.gridToPiece(plan.startNode(), piece)
-              : CyclePaths.pieceToPiece(lastTried, piece);
       // The path's event lowers the intake and starts the rollers just before it stops.
-      if (!auto.follow(toPiece, 5.0)) return;
+      double driveTimeout = lastTried == null ? GRID_TO_PIECE_TIMEOUT_SECONDS : 5.0;
+      if (!auto.follow(toPiece, driveTimeout)) return;
       if (!reach(auto, robot, Position.INTAKE)) return;
-      var onto =
-          lastTried == null ? CyclePaths.ontoPiece(piece) : CyclePaths.ontoFallbackPiece(piece);
       if (!auto.follow(onto, 2.5)) return;
       lastTried = piece;
       // Missing a piece is not a fault yet: the next fallback may still work.
@@ -81,6 +95,7 @@ final class ScoringAuto {
       Logger.recordOutput("Auto/PickupStatus", "Missed piece " + piece);
     }
     if (heldFrom == null) {
+      auto.previewRemaining();
       retract(auto, robot);
       auto.fail("No game piece detected after trying pieces " + plan.piecesToTry());
       return;
@@ -89,28 +104,37 @@ final class ScoringAuto {
 
     if (!retract(auto, robot)) return;
     System.out.printf("PHASE return-start %.2f%n", Timer.getTimestamp() - start);
-    var toLane = CyclePaths.pieceToLane(heldFrom, plan.scoreNode());
-    var toNode = CyclePaths.laneToNode(heldFrom, plan.scoreNode());
+
     double returnSeconds =
         RETURN_FIXED_SECONDS
-            + (CyclePaths.length(toLane) + CyclePaths.length(toNode))
+            + (CyclePaths.length(returnLegs.toLane().path())
+                    + CyclePaths.length(returnLegs.toNode().path()))
                 / RETURN_AVERAGE_METERS_PER_SEC;
     double elapsed = Timer.getTimestamp() - start;
     Logger.recordOutput("Auto/ReturnEstimateSeconds", returnSeconds);
     if (elapsed + returnSeconds > ROUTINE_SECONDS - ROUTINE_MARGIN_SECONDS) {
       // Not a fault: the piece is in the claw for teleop, and the robot is retracted.
+      auto.previewRemaining();
       Logger.recordOutput("Auto/Result", "Holding piece " + heldFrom + "; no time left to score");
       return;
     }
-    if (!auto.follow(toLane, 5.0)) return;
+    if (!auto.follow(returnLegs.toLane(), 5.0)) return;
     // The path's event raises the elevator just before it stops at the node.
-    if (!auto.follow(toNode, 4.0)) return;
+    if (!auto.follow(returnLegs.toNode(), 4.0)) return;
     if (!score(auto, robot, "piece " + heldFrom)) return;
 
     // Leave it retracting; nothing moves after this, and the position stays requested.
     robot.requestPosition(Source.AUTO, Position.STOW);
     Logger.recordOutput("Auto/Result", "Scored the preload and piece " + heldFrom);
     System.out.printf("PHASE done %.2f%n", Timer.getTimestamp() - start);
+  }
+
+  private record ReturnLegs(Leg toLane, Leg toNode) {}
+
+  private static ReturnLegs buildReturnLegs(int piece, int node) {
+    return new ReturnLegs(
+        new Leg(CyclePaths.pieceToLane(piece, node), WaypointGoal.end(Position.STOW)),
+        new Leg(CyclePaths.laneToNode(piece, node), WaypointGoal.end(Position.SCORE)));
   }
 
   /** Raise to score if not already there, wait for the joints, eject, then retract fully. */

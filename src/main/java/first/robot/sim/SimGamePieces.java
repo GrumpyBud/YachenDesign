@@ -1,9 +1,12 @@
 package first.robot.sim;
 
+import first.robot.auto.ChargedUpField;
+import first.robot.subsystems.Choreographer.Position;
 import first.robot.subsystems.arm.ArmConstants;
 import first.robot.subsystems.elevator.ElevatorConstants;
 import first.robot.subsystems.vision.VisionConstants;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
@@ -11,6 +14,7 @@ import org.littletonrobotics.junction.Logger;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation3d;
+import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.system.Timer;
@@ -22,12 +26,29 @@ import org.wpilib.system.Timer;
  * current-based detection can be exercised. This is a geometric approximation, not physics.
  */
 public final class SimGamePieces {
-  // Staged pieces, 2023 (Team 6328 FieldConstants): 47.36 in from the center line, first at
-  // 36.19 in from the field edge, 48 in apart.
-  private static final double STAGED_X_FROM_CENTER = 1.203;
-  private static final double STAGED_FIRST_Y = 0.919;
-  private static final double STAGED_SEPARATION_Y = 1.219;
-  private static final double PIECE_HEIGHT = 0.12; // Center height of a resting piece
+  public enum PieceType {
+    CUBE,
+    CONE
+  }
+
+  public static final PieceType DEFAULT_PRELOAD = PieceType.CUBE;
+  public static final List<PieceType> DEFAULT_STAGED =
+      List.of(PieceType.CUBE, PieceType.CONE, PieceType.CUBE, PieceType.CONE);
+
+  // AdvantageScope's cube model is centered and its cone model originates at the base.
+  private static final double CUBE_HALF_HEIGHT_METERS = 0.12065;
+  // Horizontal distance from the claw center to the front rollers at the CAD intake pose.
+  private static final double CONE_FORWARD_AT_INTAKE_METERS = 0.15;
+
+  private record StagedPiece(Translation2d position, PieceType type) {
+    Pose3d pose() {
+      return new Pose3d(
+          position.getX(),
+          position.getY(),
+          type == PieceType.CUBE ? CUBE_HALF_HEIGHT_METERS : 0.0,
+          new Rotation3d());
+    }
+  }
 
   private static final double PICKUP_RADIUS = 0.15; // Claw center to piece, horizontally
   private static final double PICKUP_MAX_CLAW_HEIGHT = 0.35;
@@ -37,11 +58,14 @@ public final class SimGamePieces {
       new Translation3d(
           Math.cos(ElevatorConstants.TILT_RAD), 0.0, Math.sin(ElevatorConstants.TILT_RAD));
 
+  // An upright cone sits on the floor at intake. Attach that pose to the moving claw.
+  private static final Transform3d HELD_CONE_OFFSET = heldConeOffset();
+
   private final Supplier<Pose2d> robotPose;
   private final DoubleSupplier elevatorMeters;
   private final DoubleSupplier armRad;
-  private final List<Translation2d> staged = new ArrayList<>();
-  private boolean held;
+  private final List<StagedPiece> staged = new ArrayList<>();
+  private PieceType held;
   private double ejectingSince = Double.NaN;
   private int released;
 
@@ -58,15 +82,24 @@ public final class SimGamePieces {
 
   /** Restores all eight staged pieces and a preload in the claw. */
   public void reset() {
+    reset(DEFAULT_PRELOAD, DEFAULT_STAGED);
+  }
+
+  /** Restores the preload and the selected piece types, mirrored onto both sides of the field. */
+  public void reset(PieceType preload, List<PieceType> stagedTypes) {
+    if (stagedTypes.size() != ChargedUpField.STAGED_PIECE_COUNT) {
+      throw new IllegalArgumentException("Choose one type per staged piece position");
+    }
     staged.clear();
     double fieldLength = VisionConstants.aprilTagLayout.getFieldLength();
-    double center = fieldLength / 2.0;
-    for (int i = 0; i < 4; i++) {
-      double y = STAGED_FIRST_Y + i * STAGED_SEPARATION_Y;
-      staged.add(new Translation2d(center - STAGED_X_FROM_CENTER, y)); // Blue side
-      staged.add(new Translation2d(center + STAGED_X_FROM_CENTER, y)); // Red side
+    for (int piece = 1; piece <= ChargedUpField.STAGED_PIECE_COUNT; piece++) {
+      double x = ChargedUpField.STAGED_PIECE_X;
+      double y = ChargedUpField.stagedPieceY(piece);
+      PieceType type = stagedTypes.get(piece - 1);
+      staged.add(new StagedPiece(new Translation2d(x, y), type));
+      staged.add(new StagedPiece(new Translation2d(fieldLength - x, y), type));
     }
-    held = true;
+    held = preload;
     ejectingSince = Double.NaN;
     released = 0;
   }
@@ -75,7 +108,7 @@ public final class SimGamePieces {
   public void removeStagedNear(double x, double y) {
     var target = new Translation2d(x, y);
     staged.stream()
-        .min((p, q) -> Double.compare(p.getDistance(target), q.getDistance(target)))
+        .min(Comparator.comparingDouble(piece -> piece.position().getDistance(target)))
         .ifPresent(staged::remove);
   }
 
@@ -96,23 +129,22 @@ public final class SimGamePieces {
    * @return whether a piece is in the claw
    */
   public boolean update(double rollerVolts) {
-    var claw = clawPosition();
-    if (!held && rollerVolts > 1.0 && claw.getZ() < PICKUP_MAX_CLAW_HEIGHT) {
-      var clawXY = claw.toTranslation2d();
+    var claw = clawPose();
+    if (held == null && rollerVolts > 1.0 && claw.getZ() < PICKUP_MAX_CLAW_HEIGHT) {
+      var clawXY = claw.getTranslation().toTranslation2d();
       for (int i = 0; i < staged.size(); i++) {
-        if (staged.get(i).getDistance(clawXY) < PICKUP_RADIUS) {
-          staged.remove(i);
-          held = true;
+        if (staged.get(i).position().getDistance(clawXY) < PICKUP_RADIUS) {
+          held = staged.remove(i).type();
           break;
         }
       }
     }
-    if (held && rollerVolts < -1.0) {
+    if (held != null && rollerVolts < -1.0) {
       double now = Timer.getTimestamp();
       if (Double.isNaN(ejectingSince)) {
         ejectingSince = now;
       } else if (now - ejectingSince >= RELEASE_SECONDS) {
-        held = false;
+        held = null;
         released++;
         ejectingSince = Double.NaN;
       }
@@ -120,34 +152,50 @@ public final class SimGamePieces {
       ejectingSince = Double.NaN;
     }
 
-    Logger.recordOutput(
-        "SimField/StagedPieces",
-        staged.stream()
-            .map(t -> new Pose3d(t.getX(), t.getY(), PIECE_HEIGHT, new Rotation3d()))
-            .toArray(Pose3d[]::new));
-    Logger.recordOutput(
-        "SimField/HeldPiece",
-        held ? new Pose3d[] {new Pose3d(claw, new Rotation3d())} : new Pose3d[0]);
+    Logger.recordOutput("SimField/Cubes", piecePoses(PieceType.CUBE, claw));
+    Logger.recordOutput("SimField/Cones", piecePoses(PieceType.CONE, claw));
     Logger.recordOutput("SimField/ReleasedPieces", released);
-    return held;
+    return held != null;
   }
 
-  /** Claw center in field coordinates, from the robot pose and measured joint positions. */
-  private Translation3d clawPosition() {
-    double arm = armRad.getAsDouble();
-    var robotRelative =
+  private Pose3d[] piecePoses(PieceType type, Pose3d claw) {
+    var poses = new ArrayList<Pose3d>();
+    for (var piece : staged) {
+      if (piece.type() == type) {
+        poses.add(piece.pose());
+      }
+    }
+    if (held == type) {
+      poses.add(type == PieceType.CONE ? claw.transformBy(HELD_CONE_OFFSET) : claw);
+    }
+    return poses.toArray(Pose3d[]::new);
+  }
+
+  /** Claw center and rotation in field coordinates, from the measured joints and robot pose. */
+  private Pose3d clawPose() {
+    var claw = robotRelativeClawPose(elevatorMeters.getAsDouble(), armRad.getAsDouble());
+    return new Pose3d(robotPose.get())
+        .transformBy(new Transform3d(claw.getTranslation(), claw.getRotation()));
+  }
+
+  private static Pose3d robotRelativeClawPose(double elevator, double arm) {
+    var center =
         ArmConstants.PIVOT_AT_ZERO_TRAVEL
-            .plus(ELEVATOR_AXIS.times(elevatorMeters.getAsDouble()))
+            .plus(ELEVATOR_AXIS.times(elevator))
             .plus(
                 new Translation3d(
                     ArmConstants.PIVOT_TO_CLAW_METERS * Math.cos(arm),
                     0.0,
                     ArmConstants.PIVOT_TO_CLAW_METERS * Math.sin(arm)));
-    var pose = robotPose.get();
-    var xy =
-        new Translation2d(robotRelative.getX(), robotRelative.getY())
-            .rotateBy(pose.getRotation())
-            .plus(pose.getTranslation());
-    return new Translation3d(xy.getX(), xy.getY(), robotRelative.getZ());
+    return new Pose3d(center, new Rotation3d(0.0, -arm, 0.0));
+  }
+
+  private static Transform3d heldConeOffset() {
+    var intake = Position.INTAKE;
+    var claw =
+        robotRelativeClawPose(
+            intake.defaultElevatorMeters, Math.toRadians(intake.defaultArmDegrees));
+    var cone = new Pose3d(claw.getX() + CONE_FORWARD_AT_INTAKE_METERS, 0.0, 0.0, new Rotation3d());
+    return new Transform3d(claw, cone);
   }
 }
