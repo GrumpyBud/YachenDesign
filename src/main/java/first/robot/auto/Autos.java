@@ -1,6 +1,7 @@
 package first.robot.auto;
 
 import bline.commands.FollowPath;
+import first.robot.auto.AutoContext.Leg;
 import first.robot.subsystems.Choreographer;
 import first.robot.subsystems.Choreographer.Position;
 import first.robot.subsystems.Choreographer.Source;
@@ -54,9 +55,12 @@ public final class Autos {
             "Example: Out and Back",
             12,
             auto -> {
-              if (!auto.follow(AutoPaths.drive1Meter())) return;
+              var out = new Leg(AutoPaths.drive1Meter());
+              var back = new Leg(AutoPaths.driveBack1Meter());
+              auto.previewRemaining(out, back);
+              if (!auto.follow(out)) return;
               auto.waitSeconds(0.5);
-              auto.follow(AutoPaths.driveBack1Meter());
+              auto.follow(back);
             }));
   }
 

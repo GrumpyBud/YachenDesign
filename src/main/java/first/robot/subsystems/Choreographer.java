@@ -267,6 +267,20 @@ public final class Choreographer {
         componentPoses(elevator.getGoalMeters(), arm.getGoalRad()));
   }
 
+  /** Component model poses for the effective, bounded joint goals of a named position. */
+  public Pose3d[] goalComponentPoses(Position position) {
+    var setpoint = setpoints.get(position);
+    return componentPoses(
+        Math.clamp(
+            setpoint.elevatorMeters().get(),
+            ElevatorConstants.MIN_TRAVEL_METERS,
+            ElevatorConstants.MAX_TRAVEL_METERS),
+        Math.clamp(
+            Math.toRadians(setpoint.armDegrees().get()),
+            ArmConstants.MIN_ANGLE_RAD,
+            ArmConstants.MAX_ANGLE_RAD));
+  }
+
   /** Poses for the AdvantageScope models: [0] first stage, [1] carriage, [2] arm and claw. */
   public static Pose3d[] componentPoses(double elevatorMeters, double armRad) {
     double stageMeters =

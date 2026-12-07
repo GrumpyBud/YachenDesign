@@ -237,6 +237,79 @@
       }
     },
     {
+      "name": "Auto Pieces",
+      "grid_layout": {
+        "layouts": [],
+        "containers": [
+          {
+            "title": "Preload",
+            "x": 0.0,
+            "y": 0.0,
+            "width": 768.0,
+            "height": 128.0,
+            "type": "Dropdown Chooser",
+            "properties": {
+              "topic": "/Auto Preload Type",
+              "period": 0.06,
+              "sort_options": false
+            }
+          },
+          {
+            "title": "Piece 1 (Bump Side)",
+            "x": 0.0,
+            "y": 128.0,
+            "width": 384.0,
+            "height": 128.0,
+            "type": "Dropdown Chooser",
+            "properties": {
+              "topic": "/Auto Piece 1 Type",
+              "period": 0.06,
+              "sort_options": false
+            }
+          },
+          {
+            "title": "Piece 2",
+            "x": 384.0,
+            "y": 128.0,
+            "width": 384.0,
+            "height": 128.0,
+            "type": "Dropdown Chooser",
+            "properties": {
+              "topic": "/Auto Piece 2 Type",
+              "period": 0.06,
+              "sort_options": false
+            }
+          },
+          {
+            "title": "Piece 3",
+            "x": 0.0,
+            "y": 256.0,
+            "width": 384.0,
+            "height": 128.0,
+            "type": "Dropdown Chooser",
+            "properties": {
+              "topic": "/Auto Piece 3 Type",
+              "period": 0.06,
+              "sort_options": false
+            }
+          },
+          {
+            "title": "Piece 4 (Loading Zone Side)",
+            "x": 384.0,
+            "y": 256.0,
+            "width": 384.0,
+            "height": 128.0,
+            "type": "Dropdown Chooser",
+            "properties": {
+              "topic": "/Auto Piece 4 Type",
+              "period": 0.06,
+              "sort_options": false
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "Teleoperated",
       "grid_layout": {
         "layouts": [],

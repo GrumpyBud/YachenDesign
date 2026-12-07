@@ -44,9 +44,8 @@ public final class ChargedUpField {
   public static final double LANE_MARGIN = 0.3;
 
   /**
-   * Lanes above and below the charge station. The robot never turns in a lane (the lower lane has
-   * only about a third of a meter to the wall), so the bumpers' half-length is the clearance that
-   * matters there. The lower lane crosses the cable bump.
+   * Lanes above and below the charge station. The straight section leaves room for the bumper sweep
+   * during the outbound turn. The lower lane crosses the cable bump.
    */
   public static final double UPPER_LANE_Y = CHARGE_STATION_MAX_Y + HALF_LENGTH + LANE_MARGIN;
 
@@ -64,10 +63,7 @@ public final class ChargedUpField {
   /** Drive this far past contact so the rollers pull the piece in. */
   public static final double PICKUP_END_X = PIECE_CONTACT_X + 0.1;
 
-  /**
-   * Where the robot stops lined up behind a staged piece, then drives straight onto it. Far enough
-   * east of the lane that the turn to face the field has a segment of its own.
-   */
+  /** Where the robot stops lined up behind a staged piece, then drives straight onto it. */
   public static final double APPROACH_X = PIECE_CONTACT_X - 0.6;
 
   /**

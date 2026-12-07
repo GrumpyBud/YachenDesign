@@ -21,8 +21,8 @@ import org.wpilib.math.geometry.Translation2d;
  * them for red). Every trip between the grid and the pieces uses a lane above or below the charge
  * station, so the robot never crosses it.
  *
- * <p>The robot only turns east of the charge station, never in a lane: the lower lane has too
- * little room beside the wall for a turning robot.
+ * <p>On the outbound trip the robot turns toward the piece on the straight part of the lane, after
+ * the entry corner. On the return trip it turns to face the grid before entering the lane.
  *
  * <p>The robot is tippy, so legs never carry an extended mechanism at speed. The routine retracts
  * fully before any leg starts. A leg only extends near its end, by distance remaining: the intake
@@ -37,6 +37,9 @@ public final class CyclePaths {
 
   private static final Rotation2d FACING_GRID = Rotation2d.k180deg;
   private static final Rotation2d FACING_FIELD = Rotation2d.ZERO;
+
+  // Allow the translation handoff and entry corner to settle before the robot sweeps its bumpers.
+  private static final double PICKUP_TURN_START_LANE_RATIO = 0.40;
 
   // BLine commands speed = translation kP x remaining distance, then limits acceleration. To stop
   // at the end without overshoot, max velocity must stay below 2 x max acceleration / kP
@@ -69,9 +72,8 @@ public final class CyclePaths {
   }
 
   /**
-   * Grid to just behind a staged piece: into the lane, turn to face the field over the station,
-   * then stop lined up behind the piece, lowering the intake with the rollers on just before
-   * stopping.
+   * Grid to just behind a staged piece. Turn to the pickup heading while driving along the lane,
+   * then stop lined up behind the piece with the intake down and rollers on.
    */
   public static Path gridToPiece(int node, int piece) {
     double nodeY = nodeY(node);
@@ -86,8 +88,11 @@ public final class CyclePaths {
             new Translation2d(APPROACH_X, pieceY)),
         FACING_GRID,
         FACING_FIELD,
-        // Hold the heading through the lane; turn only after leaving it, east of the station.
-        List.of(new Turn(FACING_GRID, 1, 1.0)),
+        // Once past the hold target, BLine requests the full pickup heading and slews to it
+        // under the path's rotation limits while translation continues.
+        List.of(
+            new Turn(FACING_GRID, 1, PICKUP_TURN_START_LANE_RATIO, true),
+            new Turn(FACING_FIELD, 1, 1.0, false)),
         Map.of(Autos.INTAKE, INTAKE_LOWER_REMAINING_METERS));
   }
 
@@ -146,7 +151,7 @@ public final class CyclePaths {
             new Translation2d(LANE_WEST_X, lane)),
         FACING_FIELD,
         FACING_GRID,
-        List.of(new Turn(FACING_GRID, 0, 1.0)),
+        List.of(new Turn(FACING_GRID, 0, 1.0, true)),
         Map.of());
   }
 
@@ -205,8 +210,8 @@ public final class CyclePaths {
     return legs;
   }
 
-  /** A heading target reached at {@code tRatio} along segment {@code segment} (0-based). */
-  private record Turn(Rotation2d heading, int segment, double tRatio) {}
+  /** A rotation target at {@code tRatio} along segment {@code segment} (0-based). */
+  private record Turn(Rotation2d heading, int segment, double tRatio, boolean profiled) {}
 
   /**
    * Assembles a path through {@code points}. Each event fires when the given distance remains to
@@ -255,7 +260,7 @@ public final class CyclePaths {
     for (int i = 0; i < segments; i++) {
       for (var turn : turns) {
         if (turn.segment() == i) {
-          elements.add(new RotationTarget(turn.heading(), turn.tRatio()));
+          elements.add(new RotationTarget(turn.heading(), turn.tRatio(), turn.profiled()));
         }
       }
       for (var event : eventsByRemainingMeters.entrySet()) {

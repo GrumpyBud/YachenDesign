@@ -7,6 +7,7 @@ import bline.field.FlippingUtil;
 import bline.following.DriveType;
 import bline.path.Path;
 import first.robot.Constants;
+import first.robot.sim.SimGamePieces;
 import first.robot.subsystems.Choreographer;
 import first.robot.subsystems.Choreographer.Source;
 import first.robot.subsystems.claw.Claw;
@@ -143,7 +144,8 @@ public final class AutoRoutines {
 
   private final Drive drive;
   private final Choreographer robot;
-  private AutoOptions options;
+  private final SimGamePieces simPieces;
+  private final AutoOptions options;
   private final File autosDirectory = new File(Filesystem.getDeployDirectory(), "autos");
   private final LoggedNetworkChooser<AutoRoutine> chooser =
       new LoggedNetworkChooser<>("Auto Routine");
@@ -167,9 +169,10 @@ public final class AutoRoutines {
   private String lastStatus = "Idle";
   private final List<AutoRoutine> routines = new ArrayList<>();
 
-  public AutoRoutines(Drive drive, Choreographer robot) {
+  public AutoRoutines(Drive drive, Choreographer robot, SimGamePieces simPieces) {
     this.drive = drive;
     this.robot = robot;
+    this.simPieces = simPieces;
 
     // Java paths use config.json's speed and tolerance defaults, the same as drawn paths.
     try {
@@ -221,6 +224,7 @@ public final class AutoRoutines {
             pathFinished = entry.getSecond();
           }
         });
+    AutoFieldOverlay.clear(robot);
   }
 
   public boolean updateInputs() {
@@ -242,13 +246,16 @@ public final class AutoRoutines {
 
     if (ownsDrive && !previouslyEnabled) {
       start();
-    } else if (!ownsDrive && previouslyEnabled && active != null) {
-      if (scheduler.isScheduledOrRunning(active)) {
-        scheduler.cancel(active);
-        status("Interrupted");
+    } else if (!ownsDrive && previouslyEnabled) {
+      if (active != null) {
+        if (scheduler.isScheduledOrRunning(active)) {
+          scheduler.cancel(active);
+          status("Interrupted");
+        }
+        FollowPath.clearPendingEventTriggers();
+        active = null;
       }
-      FollowPath.clearPendingEventTriggers();
-      active = null;
+      AutoFieldOverlay.clear(robot);
     }
     previouslyEnabled = ownsDrive;
     if (ownsDrive && (active == null || !scheduler.isScheduledOrRunning(active))) {
@@ -257,7 +264,11 @@ public final class AutoRoutines {
   }
 
   private void start() {
+    if (simPieces != null) {
+      options.resetSimPieces(simPieces);
+    }
     fault.set(false);
+    AutoFieldOverlay.clear(robot);
     var routine = chooser.get();
     if (routine == null) {
       routine = DO_NOTHING;
@@ -284,6 +295,7 @@ public final class AutoRoutines {
                   var auto =
                       new AutoContext(
                           co,
+                          robot,
                           follower,
                           autosDirectory,
                           () -> pathFinished,

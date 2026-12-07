@@ -5,7 +5,10 @@ import static org.wpilib.units.Units.Seconds;
 import bline.commands.FollowPath;
 import bline.field.FlippingUtil;
 import bline.path.Path;
+import first.robot.subsystems.Choreographer;
+import first.robot.subsystems.Choreographer.Position;
 import java.io.File;
+import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import org.littletonrobotics.junction.Logger;
@@ -29,6 +32,7 @@ import org.wpilib.math.geometry.Pose2d;
  */
 public final class AutoContext {
   private final Coroutine co;
+  private final AutoFieldOverlay overlay;
   private final FollowPath.Builder follower;
   private final File autosDirectory;
   private final BooleanSupplier pathFinished;
@@ -41,6 +45,7 @@ public final class AutoContext {
 
   AutoContext(
       Coroutine co,
+      Choreographer robot,
       FollowPath.Builder follower,
       File autosDirectory,
       BooleanSupplier pathFinished,
@@ -48,6 +53,7 @@ public final class AutoContext {
       Consumer<Pose2d> resetPose,
       BooleanSupplier redAlliance) {
     this.co = co;
+    overlay = new AutoFieldOverlay(robot);
     this.resetPose = resetPose;
     this.redAlliance = redAlliance;
     this.follower = follower;
@@ -64,6 +70,11 @@ public final class AutoContext {
    * @return false, with a fault recorded, if the path has no authored start
    */
   public boolean startAt(Path path) {
+    return startAt(path, null);
+  }
+
+  /** Set the start pose and preview the given mechanism position there. */
+  public boolean startAt(Path path, Position position) {
     if (failure != null) {
       return false;
     }
@@ -75,7 +86,41 @@ public final class AutoContext {
     resetPose.accept(pose);
     poseReset = true;
     Logger.recordOutput("Auto/StartPose", pose);
+    if (position != null) {
+      overlay.startAt(redAlliance.getAsBoolean(), pose, position);
+    }
     return true;
+  }
+
+  /** A path and the mechanism positions to show at its authored waypoints. */
+  public record Leg(Path path, List<WaypointGoal> goals) {
+    public Leg {
+      goals = List.copyOf(goals);
+    }
+
+    public Leg(Path path, WaypointGoal... goals) {
+      this(path, List.of(goals));
+    }
+  }
+
+  /**
+   * Display the remaining route. Pass the same legs to {@link #follow(Leg, double)} in order.
+   * Replacing the remaining legs preserves the path and goals from legs already started.
+   */
+  public void previewRemaining(Leg... legs) {
+    if (failure == null) {
+      overlay.previewRemaining(redAlliance.getAsBoolean(), legs);
+    }
+  }
+
+  /** Follow a previously declared leg until BLine reports arrival. */
+  public boolean follow(Leg leg) {
+    return follow(leg, Double.POSITIVE_INFINITY);
+  }
+
+  /** Follow a previously declared leg with a per-leg timeout. */
+  public boolean follow(Leg leg, double timeoutSeconds) {
+    return follow(leg, "segment " + (segment + 1), timeoutSeconds);
   }
 
   /**
@@ -84,7 +129,7 @@ public final class AutoContext {
    * @return false, with a fault recorded, if the path is invalid or the robot did not arrive
    */
   public boolean follow(Path path) {
-    return follow(path, "segment " + (segment + 1));
+    return follow(new Leg(path));
   }
 
   /**
@@ -93,7 +138,12 @@ public final class AutoContext {
    * @return false, with a fault recorded, if the path is invalid, timed out, or did not arrive
    */
   public boolean follow(Path path, double timeoutSeconds) {
-    return follow(path, "segment " + (segment + 1), timeoutSeconds);
+    return follow(new Leg(path), timeoutSeconds);
+  }
+
+  /** Follow a path and display the declared mechanism goals at its authored waypoints. */
+  public boolean follow(Path path, double timeoutSeconds, WaypointGoal... goals) {
+    return follow(new Leg(path, goals), timeoutSeconds);
   }
 
   /**
@@ -108,18 +158,15 @@ public final class AutoContext {
     } catch (RuntimeException error) {
       return fail("Could not load drawn path " + name + ": " + error.getMessage());
     }
-    return follow(path, name);
+    return follow(new Leg(path), name, Double.POSITIVE_INFINITY);
   }
 
-  private boolean follow(Path path, String label) {
-    return follow(path, label, Double.POSITIVE_INFINITY);
-  }
-
-  private boolean follow(Path path, String label, double timeoutSeconds) {
+  private boolean follow(Leg leg, String label, double timeoutSeconds) {
     if (failure != null) {
       return false;
     }
     segment++;
+    Path path = leg.path();
     if (!path.isValid()) {
       return fail("Invalid path: " + label);
     }
@@ -130,6 +177,7 @@ public final class AutoContext {
     poseReset = true;
 
     Logger.recordOutput("Auto/Segment", label);
+    overlay.follow(redAlliance.getAsBoolean(), leg);
     // BLine's alliance flip always rotates the path about the field center. On a mirrored field
     // (2023), red is a reflection across the center line, which is that rotation plus BLine's
     // width mirror: (x, y, theta) -> (length - x, y, pi - theta).

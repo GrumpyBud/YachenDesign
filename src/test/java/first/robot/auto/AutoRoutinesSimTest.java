@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import bline.field.FlippingUtil;
+import bline.path.Path;
+import bline.path.Path.TranslationTarget;
+import bline.path.Path.Waypoint;
 import first.robot.generated.TunerConstants;
 import first.robot.sim.SimGamePieces;
 import first.robot.subsystems.Choreographer;
@@ -60,6 +63,7 @@ class AutoRoutinesSimTest {
   private static double minCornerClearance;
   private static double minWallClearance;
   private static double minCenterX;
+  private static double pickupHeadingErrorBeforeLaneExit;
   private static Pose2d firstEjectPose;
   private static Pose2d lastEjectPose;
   private static Pose2d lastIntakePose;
@@ -92,8 +96,38 @@ class AutoRoutinesSimTest {
     var claw = new Claw(new ClawIOSim(pieces));
     robot = new Choreographer(drive, elevator, arm, claw);
     subsystems = List.of(drive, elevator, arm, claw);
-    autos = new AutoRoutines(drive, robot);
+    autos = new AutoRoutines(drive, robot, pieces);
     autos.updateInputs();
+  }
+
+  @Test
+  void mechanismGoalsUseAuthoredWaypointHeadingsOnBothAlliances() {
+    var start = new Pose2d(2.0, 1.0, Rotation2d.fromDegrees(30));
+    var middle = new Pose2d(3.0, 2.0, Rotation2d.fromDegrees(60));
+    var end = new Pose2d(4.0, 2.5, Rotation2d.fromDegrees(-20));
+    var path =
+        new Path(
+            new Waypoint(start.getTranslation(), start.getRotation()),
+            new TranslationTarget(2.5, 1.5),
+            new Waypoint(middle.getTranslation(), middle.getRotation()),
+            new Waypoint(end.getTranslation(), end.getRotation()));
+    var annotations =
+        new WaypointGoal[] {
+          new WaypointGoal(0, Position.STOW),
+          new WaypointGoal(1, Position.INTAKE),
+          WaypointGoal.end(Position.INTAKE)
+        };
+
+    var blue = WaypointGoal.fieldPoses(path, false, annotations);
+    assertEquals(List.of(start), blue.get(Position.STOW));
+    assertEquals(List.of(middle, end), blue.get(Position.INTAKE));
+
+    var red = WaypointGoal.fieldPoses(path, true, annotations);
+    assertEquals(2, red.get(Position.INTAKE).size());
+    var redEnd = red.get(Position.INTAKE).getLast();
+    assertEquals(FlippingUtil.fieldSizeX - 4.0, redEnd.getX(), 1e-9);
+    assertEquals(2.5, redEnd.getY(), 1e-9);
+    assertEquals(0, redEnd.getRotation().minus(Rotation2d.fromDegrees(-160)).getDegrees(), 1e-9);
   }
 
   /** Runs one routine through the same loop order as RobotContainer, in autonomous. */
@@ -112,6 +146,7 @@ class AutoRoutinesSimTest {
     minCornerClearance = Double.POSITIVE_INFINITY;
     minWallClearance = Double.POSITIVE_INFINITY;
     minCenterX = Double.POSITIVE_INFINITY;
+    pickupHeadingErrorBeforeLaneExit = Double.POSITIVE_INFINITY;
     firstEjectPose = null;
     lastEjectPose = null;
     lastIntakePose = null;
@@ -139,6 +174,14 @@ class AutoRoutinesSimTest {
       maxElevatorWhileFast = Math.max(maxElevatorWhileFast, elevator.getPositionMeters());
     }
     Pose2d pose = red ? FlippingUtil.flipFieldPose(drive.getPose()) : drive.getPose();
+    if (firstEjectPose != null
+        && lastIntakePose == null
+        && pose.getX() > ChargedUpField.CHARGE_STATION_MIN_X
+        && pose.getX() < ChargedUpField.LANE_EAST_X
+        && Math.hypot(velocity.vx, velocity.vy) > FAST_METERS_PER_SEC) {
+      pickupHeadingErrorBeforeLaneExit =
+          Math.min(pickupHeadingErrorBeforeLaneExit, Math.abs(pose.getRotation().getDegrees()));
+    }
     switch (robot.getClawRequest()) {
       case EJECT -> {
         ejectLoops++;
@@ -301,6 +344,11 @@ class AutoRoutinesSimTest {
     assertEquals(ChargedUpField.GRID_X, lastEjectPose.getX(), 0.06, label);
     assertEquals(ChargedUpField.nodeY(scoreNode), lastEjectPose.getY(), 0.06, label);
     assertEquals(180, Math.abs(lastEjectPose.getRotation().getDegrees()), 3, label);
+    assertTrue(
+        pickupHeadingErrorBeforeLaneExit < 25,
+        label
+            + " heading error while driving toward the lane exit: "
+            + pickupHeadingErrorBeforeLaneExit);
     // The claw ends centered on the expected piece, slightly past it.
     double clawX = lastIntakePose.getX() + ChargedUpField.CLAW_REACH_AT_INTAKE;
     assertTrue(

@@ -57,15 +57,21 @@ class CyclePathsTest {
   }
 
   @Test
-  void theRobotNeverTurnsInALane() {
+  void headingChangesStayOnTheOutboundStraightOrEastOfTheStation() {
     for (var leg : CyclePaths.allLegs().entrySet()) {
       var points = translations(leg.getValue());
       var turning = turningSegments(leg.getValue());
       for (int i = 0; i + 1 < points.size(); i++) {
         if (turning.get(i)) {
-          assertTrue(
-              Math.min(points.get(i).getX(), points.get(i + 1).getX()) >= LANE_EAST_X - 1e-9,
-              leg.getKey() + " turns west of the lane's east end, segment " + i);
+          if (leg.getKey().startsWith("gridToPiece")) {
+            assertEquals(LANE_WEST_X, points.get(i).getX(), 1e-9, leg.getKey());
+            assertEquals(LANE_EAST_X, points.get(i + 1).getX(), 1e-9, leg.getKey());
+            assertEquals(points.get(i).getY(), points.get(i + 1).getY(), 1e-9, leg.getKey());
+          } else {
+            assertTrue(
+                Math.min(points.get(i).getX(), points.get(i + 1).getX()) >= LANE_EAST_X - 1e-9,
+                leg.getKey() + " turns west of the lane's east end, segment " + i);
+          }
         }
       }
     }

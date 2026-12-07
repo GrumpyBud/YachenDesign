@@ -86,15 +86,13 @@ public final class RobotContainer {
     boolean sim = Constants.currentMode == Constants.Mode.SIM;
     var elevator = new Elevator(sim ? new ElevatorIOSim() : new ElevatorIO() {});
     var arm = new Arm(sim ? new ArmIOSim() : new ArmIO() {});
-    var claw =
-        new Claw(
-            sim
-                ? new ClawIOSim(
-                    new SimGamePieces(
-                        drive::getSimPose, elevator::getPositionMeters, arm::getPositionRad))
-                : new ClawIO() {});
+    var pieces =
+        sim
+            ? new SimGamePieces(drive::getSimPose, elevator::getPositionMeters, arm::getPositionRad)
+            : null;
+    var claw = new Claw(sim ? new ClawIOSim(pieces) : new ClawIO() {});
     choreographer = new Choreographer(drive, elevator, arm, claw);
-    autos = new AutoRoutines(drive, choreographer);
+    autos = new AutoRoutines(drive, choreographer, pieces);
     subsystems = List.of(drive, elevator, arm, claw);
   }
 

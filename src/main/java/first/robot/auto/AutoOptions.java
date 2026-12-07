@@ -1,12 +1,15 @@
 package first.robot.auto;
 
+import first.robot.sim.SimGamePieces;
+import first.robot.sim.SimGamePieces.PieceType;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.IntStream;
 import org.littletonrobotics.junction.networktables.LoggedNetworkChooser;
 
 /**
- * Dashboard choosers for the "2023: Custom" routine. Choose them before enabling autonomous. The
- * choices are logged, so a replay uses the same plan. Nodes and pieces count from the cable bump
- * side, and mean the same positions on either alliance.
+ * Logged dashboard choices for the custom scoring plan and the simulated starting pieces. Nodes and
+ * staged pieces count from the cable bump side on either alliance.
  */
 final class AutoOptions {
   private static final int NONE = 0;
@@ -18,6 +21,36 @@ final class AutoOptions {
       pieceChooser("Auto Fallback 1", NONE, true);
   private final LoggedNetworkChooser<Integer> fallback2 =
       pieceChooser("Auto Fallback 2", NONE, true);
+
+  private final LoggedNetworkChooser<PieceType> preloadType =
+      typeChooser("Auto Preload Type", SimGamePieces.DEFAULT_PRELOAD);
+  private final List<LoggedNetworkChooser<PieceType>> stagedTypes =
+      IntStream.rangeClosed(1, ChargedUpField.STAGED_PIECE_COUNT)
+          .mapToObj(
+              piece ->
+                  typeChooser(
+                      "Auto Piece " + piece + " Type", SimGamePieces.DEFAULT_STAGED.get(piece - 1)))
+          .toList();
+
+  void resetSimPieces(SimGamePieces pieces) {
+    var selected = new ArrayList<PieceType>();
+    for (var chooser : stagedTypes) {
+      selected.add(chooser.get());
+    }
+    pieces.reset(preloadType.get(), selected);
+  }
+
+  private static LoggedNetworkChooser<PieceType> typeChooser(String key, PieceType defaultType) {
+    var chooser = new LoggedNetworkChooser<PieceType>(key);
+    if (defaultType == PieceType.CUBE) {
+      chooser.addDefault("Cube", PieceType.CUBE);
+      chooser.add("Cone", PieceType.CONE);
+    } else {
+      chooser.addDefault("Cone", PieceType.CONE);
+      chooser.add("Cube", PieceType.CUBE);
+    }
+    return chooser;
+  }
 
   /** The plan from the current choices. */
   ScoringPlan plan() {
